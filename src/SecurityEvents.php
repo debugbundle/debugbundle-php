@@ -84,7 +84,7 @@ final class SecurityEvents
 
     private function body(string $name, string $purpose, ?string $id, ?string $action = null): ?string
     {
-        if (!$this->ready || ($id !== null && ($this->key === null || !self::valid($id)))) {
+        if (!$this->ready) {
             return null;
         }
         try {
@@ -99,7 +99,10 @@ final class SecurityEvents
             if ($action !== null) {
                 $event['action'] = $action;
             }
-            if ($id !== null && $this->key !== null) {
+            if ($id !== null) {
+                if ($this->key === null || !self::valid($id)) {
+                    return null;
+                }
                 $input = implode("\0", ['debugbundle.security.v1', (string) $this->version, $purpose, $this->tenant, $id]);
                 $event[$purpose . '_ref'] = ['key_version' => $this->version, 'digest' => hash_hmac('sha256', $input, $this->key)];
             }

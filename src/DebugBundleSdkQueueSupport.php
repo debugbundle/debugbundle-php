@@ -200,10 +200,7 @@ trait DebugBundleSdkQueueSupport
         [$selected, $dropped] = $this->selectRequestEndEvents($this->buffer, $limit);
         // Reserve one slot for one loss summary even when every retained item is an exception.
         if ($dropped !== [] && count($selected) === $limit && $limit > 1) {
-            $reserved = array_pop($selected);
-            if ($reserved !== null) {
-                $dropped[] = $reserved;
-            }
+            array_push($dropped, ...array_splice($selected, -1));
         }
         foreach ($dropped as $event) {
             $this->recordEventPressure($event);
