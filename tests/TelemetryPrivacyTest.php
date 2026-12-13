@@ -15,6 +15,9 @@ final class TelemetryPrivacyTest extends TestCase
     {
         self::assertTrue(TelemetryPrivacy::hasSafeEventIdentity(['correlation' => ['session_id' => 'session-123']]));
         self::assertFalse(TelemetryPrivacy::hasSafeEventIdentity(['correlation' => ['trace_id' => 'dbundle_proj_SYNTHETIC_SECRET']]));
+        self::assertFalse(TelemetryPrivacy::hasSafeEventIdentity(['correlation' => ['trace_id' => 'dbundle_sec_SYNTHETIC_SECRET']]));
+        self::assertSame(['referenceKey' => '[REDACTED]', 'reference_key' => '[REDACTED]'], TelemetryPrivacy::protect(['referenceKey' => str_repeat('2', 64), 'reference_key' => str_repeat('2', 64)]));
+        self::assertSame('referenceKey=[REDACTED]', TelemetryPrivacy::protect('referenceKey=' . str_repeat('2', 64)));
         self::assertFalse(TelemetryPrivacy::hasSafeEventIdentity(['sdk_version' => 'password=SYNTHETIC_SECRET']));
     }
 

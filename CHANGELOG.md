@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-13
+
+- Add server-side security decisions with an identity-free mode. Redact security source secrets and reference keys in telemetry.
+
 ## [2.2.0] - 2026-11-25
 
 - Add exact-key privacy and allowlisted rate-limit evidence for HTTP 429 responses in Laravel and Symfony.

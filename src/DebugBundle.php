@@ -8,6 +8,11 @@ final class DebugBundle
 {
     private static ?DebugBundleSdk $sdk = null;
 
+    public static function security(#[\SensitiveParameter] ?string $key = null, ?int $version = null, ?string $tenant = null): SecurityEvents
+    {
+        return new SecurityEvents($key, $version, $tenant);
+    }
+
     /** @param array<string, mixed> $config */
     public static function init(array $config): void
     {
