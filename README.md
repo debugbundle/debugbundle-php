@@ -1,6 +1,6 @@
 # DebugBundle PHP SDK
 
-Patch 2.1.4 preserves application hook redaction under optional-evidence limits and complete validation. Public capture APIs and event schemas remain compatible.
+Patch 2.3.1 skips routine 4xx Symfony `HttpExceptionInterface` `backend_exception` captures (beyond `429`) so 4xx traffic flows through `request_event` and project capture policy while preserving 429 headers and 5xx capture. Public capture APIs and event schemas remain compatible.
 
 PHP SDK for DebugBundle.
 

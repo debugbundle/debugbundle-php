@@ -28,6 +28,10 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 
 final class FrameworkIntegrationTest extends TestCase
@@ -163,6 +167,75 @@ final class FrameworkIntegrationTest extends TestCase
         self::assertSame('/inventory/boom', $transport->calls[0]['events'][3]['payload']['request']['path']);
         self::assertSame('trace-symfony-error', $transport->calls[0]['events'][3]['correlation']['trace_id']);
         self::assertSame('corr-symfony', $transport->calls[0]['events'][3]['correlation']['request_id']);
+    }
+
+    public function testSymfonySubscriberSkipsRoutine4xxHttpExceptionsButCaptures5xxHttpExceptions(): void
+    {
+        $clock = new ManualClock();
+        $transport = new FakeTransport();
+        $sdk = new DebugBundleSdk($transport, [$clock, 'time']);
+        $this->sdk = $sdk;
+        $sdk->init([
+            'projectToken' => 'dbundle_proj_test',
+            'service' => 'checkout-api',
+            'environment' => 'production',
+            'configFetcher' => new FakeConfigFetcher([
+                new FakeConfigResponse(200, [
+                    'probes_enabled' => false,
+                    'remote_probes_enabled' => false,
+                    'active_probes' => [],
+                    'poll_interval_ms' => 60000,
+                    'capture_policy' => [
+                        'preset' => 'balanced',
+                        'capture_logs' => 'warning',
+                        'capture_request_events' => 'all',
+                        'capture_breadcrumbs' => 'local_only',
+                        'capture_probe_events' => 'buffer_only',
+                    ],
+                ]),
+            ]),
+        ]);
+        $sdk->refreshRemoteConfig(true);
+
+        $subscriber = new DebugBundleEventSubscriber($sdk, [$clock, 'time']);
+        $kernel = new class() implements HttpKernelInterface {
+            public function handle(SymfonyRequest $request, int $type = self::MAIN_REQUEST, bool $catch = true): SymfonyResponse
+            {
+                return new SymfonyResponse('ok');
+            }
+        };
+
+        foreach ([
+            [new NotFoundHttpException('missing'), 404, '/orders/missing'],
+            [new BadRequestHttpException('invalid'), 400, '/orders/invalid'],
+            [new AccessDeniedHttpException('forbidden'), 403, '/orders/secret'],
+        ] as [$exception, $status, $path]) {
+            $request = SymfonyRequest::create($path, 'GET');
+            $subscriber->onKernelRequest(new RequestEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST));
+            $clock->advance(0.01);
+            $subscriber->onKernelException(new ExceptionEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST, $exception));
+            $subscriber->onKernelResponse(new ResponseEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST, new SymfonyResponse('client error', $status)));
+        }
+
+        $serverRequest = SymfonyRequest::create('/orders/unavailable', 'GET');
+        $subscriber->onKernelRequest(new RequestEvent($kernel, $serverRequest, HttpKernelInterface::MAIN_REQUEST));
+        $clock->advance(0.01);
+        $subscriber->onKernelException(new ExceptionEvent($kernel, $serverRequest, HttpKernelInterface::MAIN_REQUEST, new ServiceUnavailableHttpException(null, 'downstream down')));
+
+        $sdk->flush();
+
+        self::assertCount(1, $transport->calls);
+        $events = $transport->calls[0]['events'];
+        self::assertSame(
+            ['request_event', 'request_event', 'request_event', 'backend_exception'],
+            array_map(static fn (array $event): string => $event['event_type'], $events)
+        );
+        self::assertSame([404, 400, 403], [
+            $events[0]['payload']['response_status'],
+            $events[1]['payload']['response_status'],
+            $events[2]['payload']['response_status'],
+        ]);
+        self::assertSame('downstream down', $events[3]['payload']['message']);
     }
 
     public function testLaravelProviderAndSymfonyBundleScaffoldLoad(): void

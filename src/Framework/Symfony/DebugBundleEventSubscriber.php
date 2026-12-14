@@ -90,21 +90,29 @@ final class DebugBundleEventSubscriber implements EventSubscriberInterface
 
         $request = $event->getRequest();
         $error = $event->getThrowable();
-        if ($error instanceof HttpExceptionInterface && $error->getStatusCode() === 429) {
-            $startedAt = $request->attributes->get(self::START_TIME_ATTRIBUTE, $this->now());
-            $startedAtValue = is_numeric($startedAt) ? (float) $startedAt : $this->now();
-            $responseHeaders = HttpRateLimitContext::extractAllowedResponseHeaders($error->getHeaders());
-            $this->sdk->captureRequest(
-                $this->normalizeRequest($request),
-                [
-                    'status_code' => 429,
-                    'duration_ms' => (int) round(($this->now() - $startedAtValue) * 1000),
-                    ...($responseHeaders !== [] ? ['response_headers' => $responseHeaders] : []),
-                ]
-            );
-            $request->attributes->set(self::RATE_LIMIT_CAPTURED_ATTRIBUTE, true);
-            $this->sdk->endRequest($request);
-            return;
+        if ($error instanceof HttpExceptionInterface) {
+            $statusCode = $error->getStatusCode();
+            if ($statusCode === 429) {
+                $startedAt = $request->attributes->get(self::START_TIME_ATTRIBUTE, $this->now());
+                $startedAtValue = is_numeric($startedAt) ? (float) $startedAt : $this->now();
+                $responseHeaders = HttpRateLimitContext::extractAllowedResponseHeaders($error->getHeaders());
+                $this->sdk->captureRequest(
+                    $this->normalizeRequest($request),
+                    [
+                        'status_code' => 429,
+                        'duration_ms' => (int) round(($this->now() - $startedAtValue) * 1000),
+                        ...($responseHeaders !== [] ? ['response_headers' => $responseHeaders] : []),
+                    ]
+                );
+                $request->attributes->set(self::RATE_LIMIT_CAPTURED_ATTRIBUTE, true);
+                $this->sdk->endRequest($request);
+                return;
+            }
+
+            // Routine 4xx HTTP exceptions flow through onKernelResponse as request_event + capture policy.
+            if ($statusCode >= 400 && $statusCode < 500) {
+                return;
+            }
         }
 
         $this->sdk->captureException($error, [

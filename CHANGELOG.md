@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-14
+
+- Skip capturing routine 4xx Symfony `HttpExceptionInterface` exceptions (beyond `429`) as `backend_exception` in `DebugBundleEventSubscriber` so 4xx responses flow cleanly through `request_event` and project capture policy while preserving allowlisted 429 rate-limit headers and 5xx `backend_exception` capture.
+
 ## [2.3.0] - 2026-12-13
 
 - Add server-side security decisions with an identity-free mode. Redact security source secrets and reference keys in telemetry.
