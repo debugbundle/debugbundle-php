@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-25
+
+- Guard empty endpoint strings in `HttpTransport::sendViaCurl()` to satisfy strict PHPStan `non-empty-string` typing for `CURLOPT_URL`.
+
 ## [2.4.0] - 2026-12-25
 
 - Expand telemetry privacy redaction to cover connection strings, provider tokens, PEM private keys, valid US SSNs, strict percent-decoding, and stripped-query URLs while preserving benign metadata.
