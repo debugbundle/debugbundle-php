@@ -57,6 +57,10 @@ final class HttpTransport implements TransportInterface
     /** @param list<string> $headers */
     private function sendViaCurl(string $endpoint, array $headers, string $body, int $deadline): ?TransportResponse
     {
+        if ($endpoint === '') {
+            return null;
+        }
+
         if ($this->curlHandle === null) {
             $initialized = curl_init();
             if ($initialized === false) {
