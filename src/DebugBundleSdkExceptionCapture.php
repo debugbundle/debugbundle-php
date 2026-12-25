@@ -42,6 +42,13 @@ trait DebugBundleSdkExceptionCapture
             return;
         }
 
+        // Under PHP-FPM, avoid closing the client stream when no headers or
+        // output have been produced yet so later shutdown handlers can still
+        // emit the response.
+        if (PHP_SAPI === 'fpm-fcgi' && !headers_sent() && ((int) ob_get_length()) === 0) {
+            return;
+        }
+
         try {
             @fastcgi_finish_request();
         } catch (\Throwable) { // @phpstan-ignore catch.neverThrown

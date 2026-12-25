@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-25
+
+- Under PHP-FPM, skip calling `fastcgi_finish_request()` during shutdown when no headers or output have been produced yet so later shutdown handlers can still emit the HTTP response.
+
 ## [2.4.1] - 2026-12-25
 
 - Guard empty endpoint strings in `HttpTransport::sendViaCurl()` to satisfy strict PHPStan `non-empty-string` typing for `CURLOPT_URL`.
