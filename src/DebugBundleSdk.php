@@ -21,7 +21,7 @@ final class DebugBundleSdk
     use DebugBundleSdkEventBoundary;
 
     private const SDK_NAME = 'debugbundle/sdk-php';
-    private const SDK_VERSION = '2.3.1';
+    private const SDK_VERSION = '2.4.0';
     private const SCHEMA_VERSION = '2026-03-01';
     private const DEFAULT_ENDPOINT = 'https://api.debugbundle.com/v1/events';
     private const DEFAULT_BATCH_SIZE = 25;
@@ -59,6 +59,10 @@ final class DebugBundleSdk
     private bool $requestEndAttempted = false;
     private bool $probesEnabled = true;
     private int $processStartedAtNs;
+
+    /** @var callable|null */
+    private $previousExceptionHandler = null;
+    private bool $uncaughtExceptionCaptured = false;
 
     /** @var \Closure(): float */
     private \Closure $timeProvider;
@@ -138,6 +142,7 @@ final class DebugBundleSdk
         $this->lastEventAt = null;
         $this->consecutiveFailures = 0;
         $this->requestEndAttempted = false;
+        $this->uncaughtExceptionCaptured = false;
         $this->suppression = new Suppression();
         $this->capturedExceptions = new \WeakMap();
         $this->transport = $this->transportOverride;
@@ -630,8 +635,18 @@ final class DebugBundleSdk
             return;
         }
 
-        set_exception_handler(function (\Throwable $error): void {
-            $this->captureExceptionInternal($error, null, false, false);
+        $this->previousExceptionHandler = set_exception_handler(function (\Throwable $error): void {
+            $previous = $this->previousExceptionHandler;
+            try {
+                $this->captureExceptionInternal($error, null, false, false);
+            } finally {
+                if (is_callable($previous)) {
+                    $previous($error);
+                } else {
+                    $this->uncaughtExceptionCaptured = true;
+                    throw $error;
+                }
+            }
         });
         $this->exceptionsHooked = true;
     }
@@ -661,6 +676,8 @@ final class DebugBundleSdk
             restore_exception_handler();
         }
 
+        $this->previousExceptionHandler = null;
+        $this->uncaughtExceptionCaptured = false;
         $this->errorsHooked = false;
         $this->exceptionsHooked = false;
         foreach ($this->loggerBindings as $binding) {
@@ -684,6 +701,7 @@ final class DebugBundleSdk
         $this->lastEventAt = null;
         $this->consecutiveFailures = 0;
         $this->requestEndAttempted = false;
+        $this->uncaughtExceptionCaptured = false;
         $this->configFetcher = null;
         $this->beforeSend = null;
         $this->configuredProbesPollIntervalMs = RemoteConfig::DEFAULT_PROBES_POLL_INTERVAL_MS;

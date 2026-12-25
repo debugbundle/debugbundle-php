@@ -159,4 +159,66 @@ final class TelemetryPrivacyTest extends TestCase
         self::assertLessThan(1024, strlen(json_encode($protected, JSON_THROW_ON_ERROR)));
         self::assertStringContainsString('[REDACTED]', json_encode($protected, JSON_THROW_ON_ERROR));
     }
+
+    public function testConnectionStringsProviderTokensLabelsStrictPercentDecodeAndCleanStrippedQuery(): void
+    {
+        $ghp = 'ghp_' . str_repeat('A', 36);
+        $skLive = 'sk_live_' . '1234567890abcdef';
+        $xoxb = 'xoxb-' . '1234567890-abcdef1234';
+        $pem = "-----BEGIN " . "RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----";
+
+        $input = [
+            'DBPassword' => 'SYNTHETIC_SECRET',
+            'JWTToken' => 'SYNTHETIC_SECRET',
+            'HTTPAuthorization' => 'SYNTHETIC_SECRET',
+            'SSLPrivateKey' => 'SYNTHETIC_SECRET',
+            'status' => 500,
+            'token_count' => 4,
+            'has_password' => true,
+            'authorization_status' => 'denied',
+            'cache_expiry' => 300,
+            'pg' => 'postgres://admin:SYNTHETIC_SECRET@db.internal:5432/app?sslmode=require',
+            'mysql' => 'mysql://root:SYNTHETIC_SECRET@mysql.internal:3306/app',
+            'mongo' => 'mongodb://user:SYNTHETIC_SECRET@mongo.internal:27017/app',
+            'amqp' => 'amqp://guest:SYNTHETIC_SECRET@mq.internal:5672/vhost',
+            'redis' => 'redis://:SYNTHETIC_SECRET@cache.internal:6379/0',
+            'labels' => 'apikey=SYNTHETIC_1 bearer=SYNTHETIC_2 x_api_key=SYNTHETIC_3 user_password=SYNTHETIC_4',
+            'tokens' => "dbundle_whsec_SYNTHETIC_SECRET dbundle_asec_SYNTHETIC_SECRET AKIAIOSFODNN7EXAMPLE {$ghp} {$xoxb} {$skLive}",
+            'key_material' => $pem,
+            'customer_note' => 'ssn 123-45-6789 redacted',
+            'reference_codes' => 'safe 000-12-3456 and 666-12-3456 and 123-00-4567',
+            'percent_ok' => '100% done; token%3DSYNTHETIC_SECRET',
+            'percent_invalid_utf8' => 'token%3D%FF',
+            'stripped_query_url' => 'https://example.test/api?%64bundle_proj_SYNTHETIC_SECRET=value',
+            'invalid_utf8_query_url' => 'https://example.test/api?q=%FF&%FF=drop&ok=1',
+        ];
+
+        $protected = TelemetryPrivacy::protect($input);
+        self::assertSame([
+            'DBPassword' => '[REDACTED]',
+            'JWTToken' => '[REDACTED]',
+            'HTTPAuthorization' => '[REDACTED]',
+            'SSLPrivateKey' => '[REDACTED]',
+            'status' => 500,
+            'token_count' => 4,
+            'has_password' => true,
+            'authorization_status' => 'denied',
+            'cache_expiry' => 300,
+            'pg' => 'postgres://REDACTED@db.internal:5432/app?sslmode=require',
+            'mysql' => 'mysql://REDACTED@mysql.internal:3306/app',
+            'mongo' => 'mongodb://REDACTED@mongo.internal:27017/app',
+            'amqp' => 'amqp://REDACTED@mq.internal:5672/vhost',
+            'redis' => 'redis://REDACTED@cache.internal:6379/0',
+            'labels' => 'apikey=[REDACTED] bearer=[REDACTED] x_api_key=[REDACTED] user_password=[REDACTED]',
+            'tokens' => '[REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]',
+            'key_material' => '[REDACTED]',
+            'customer_note' => 'ssn [REDACTED] redacted',
+            'reference_codes' => 'safe 000-12-3456 and 666-12-3456 and 123-00-4567',
+            'percent_ok' => '100% done; token=[REDACTED]',
+            'percent_invalid_utf8' => 'token=[REDACTED]',
+            'stripped_query_url' => 'https://example.test/api',
+            'invalid_utf8_query_url' => 'https://example.test/api?q=%5BREDACTED%5D&ok=1',
+        ], $protected);
+        self::assertSame($protected, TelemetryPrivacy::protect($protected));
+    }
 }

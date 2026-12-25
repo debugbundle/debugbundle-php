@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-25
+
+- Expand telemetry privacy redaction to cover connection strings, provider tokens, PEM private keys, valid US SSNs, strict percent-decoding, and stripped-query URLs while preserving benign metadata.
+- Chain previous exception handlers safely (restoring on reset and preserving PHP default fatal handling), and call `fastcgi_finish_request()` before shutdown network flush.
+- Reuse persistent cURL handles across transport requests and use `stream_select()` without busy-polling in the stream fallback.
+
 ## [2.3.1] - 2026-12-14
 
 - Skip capturing routine 4xx Symfony `HttpExceptionInterface` exceptions (beyond `429`) as `backend_exception` in `DebugBundleEventSubscriber` so 4xx responses flow cleanly through `request_event` and project capture policy while preserving allowlisted 429 rate-limit headers and 5xx `backend_exception` capture.

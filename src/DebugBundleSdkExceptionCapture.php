@@ -9,7 +9,11 @@ trait DebugBundleSdkExceptionCapture
     /** @param array<string, mixed>|null $lastError */
     private function handleShutdown(?array $lastError): void
     {
-        if ($lastError !== null && in_array((int) ($lastError['type'] ?? 0), [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        $isRethrownUncaught = $this->uncaughtExceptionCaptured
+            && $lastError !== null
+            && (int) ($lastError['type'] ?? 0) === E_ERROR
+            && str_starts_with((string) ($lastError['message'] ?? ''), 'Uncaught ');
+        if (!$isRethrownUncaught && $lastError !== null && in_array((int) ($lastError['type'] ?? 0), [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
             $this->captureExceptionInternal(
                 new \ErrorException(
                     (string) ($lastError['message'] ?? 'fatal error'),
@@ -25,7 +29,24 @@ trait DebugBundleSdkExceptionCapture
             );
         }
 
+        if ($this->enabled && !$this->requestEndAttempted) {
+            $this->finishFastCgiRequest();
+        }
+
         $this->flushAtRequestEnd();
+    }
+
+    private function finishFastCgiRequest(): void
+    {
+        if (!function_exists('fastcgi_finish_request')) {
+            return;
+        }
+
+        try {
+            @fastcgi_finish_request();
+        } catch (\Throwable) { // @phpstan-ignore catch.neverThrown
+            // Response finalization failures must never block shutdown flushing.
+        }
     }
 
     /**

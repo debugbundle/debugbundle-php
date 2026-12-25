@@ -227,6 +227,76 @@ final class HttpTransportTest extends TestCase
         self::assertLessThan(1.5, $elapsed);
     }
 
+    public function testCurlTransportReusesPersistentHandleAcrossRequests(): void
+    {
+        if (!extension_loaded('curl')) {
+            self::markTestSkipped('curl extension is not loaded');
+        }
+
+        $port = $this->startRouterServer();
+        $transport = new HttpTransport(sprintf('http://127.0.0.1:%d/?canonical_ack=1', $port), true);
+
+        $first = $transport->send(['project_token' => 'dbundle_proj_test', 'events' => []]);
+        $handleProp = new \ReflectionProperty(HttpTransport::class, 'curlHandle');
+        $firstHandle = $handleProp->getValue($transport);
+
+        $second = $transport->send(['project_token' => 'dbundle_proj_test', 'events' => []]);
+        $secondHandle = $handleProp->getValue($transport);
+
+        self::assertSame(202, $first->statusCode);
+        self::assertSame(202, $second->statusCode);
+        self::assertInstanceOf(\CurlHandle::class, $firstHandle);
+        self::assertSame($firstHandle, $secondHandle);
+    }
+
+    public function testStreamFallbackUsesStreamSelectWithoutBusyPollingAndEnforcesDeadlines(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__) . '/src/Transport/HttpTransport.php');
+        self::assertStringNotContainsString('usleep(', $source);
+
+        $port = $this->startRouterServer();
+
+        // Standard JSON response with Retry-After via stream fallback.
+        $retryTransport = new HttpTransport(sprintf('http://127.0.0.1:%d/?status=429&retry_after=1.5', $port), false);
+        $retryResponse = $retryTransport->send(['project_token' => 'dbundle_proj_test', 'events' => []]);
+        self::assertSame(429, $retryResponse->statusCode);
+        self::assertSame(1500, $retryResponse->retryAfterMs);
+        self::assertSame(['ok' => true], $retryResponse->body);
+
+        // Oversized response body is discarded safely.
+        $oversized = (new HttpTransport(sprintf('http://127.0.0.1:%d/?response_bytes=270000', $port), false))
+            ->send(['events' => []]);
+        self::assertSame(202, $oversized->statusCode);
+        self::assertNull($oversized->body);
+
+        // Slow streaming body enforces deadline via stream_select.
+        $started = microtime(true);
+        $slowStream = (new HttpTransport(sprintf('http://127.0.0.1:%d/?body_chunk_delay_ms=50', $port), false))
+            ->send(['events' => []]);
+        self::assertLessThan(0.65, microtime(true) - $started);
+        self::assertNull($slowStream->body);
+
+        // Chunked acknowledgement reads completely.
+        $chunkedOk = (new HttpTransport(sprintf('http://127.0.0.1:%d/?chunked_ack=1', $port), false))
+            ->send(['events' => []]);
+        self::assertSame(202, $chunkedOk->statusCode);
+        self::assertSame(['accepted' => 0, 'rejected' => 0, 'errors' => []], $chunkedOk->body);
+
+        // Slow chunked acknowledgement enforces deadline without busy polling.
+        $startedChunked = microtime(true);
+        $slowChunked = (new HttpTransport(sprintf('http://127.0.0.1:%d/?chunked_ack=1&chunk_delay_ms=50', $port), false))
+            ->send(['events' => []]);
+        self::assertSame(202, $slowChunked->statusCode);
+        self::assertNull($slowChunked->body);
+        self::assertLessThan(0.65, microtime(true) - $startedChunked);
+
+        // Unreachable endpoint returns synthetic 500 without throwing.
+        $unreachable = (new HttpTransport('http://127.0.0.1:9/unreachable', false))
+            ->send(['project_token' => 'dbundle_proj_test', 'events' => []]);
+        self::assertSame(500, $unreachable->statusCode);
+        self::assertNull($unreachable->retryAfterMs);
+    }
+
     private function startRouterServer(): int
     {
         $socket = stream_socket_server('tcp://127.0.0.1:0');

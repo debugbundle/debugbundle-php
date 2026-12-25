@@ -135,9 +135,16 @@ final class HooksTest extends TestCase
         restore_exception_handler();
 
         self::assertIsCallable($registeredHandler);
-        $registeredHandler(new \RuntimeException('uncaught'));
+        $error = new \RuntimeException('uncaught');
+        $rethrown = null;
+        try {
+            $registeredHandler($error);
+        } catch (\Throwable $caught) {
+            $rethrown = $caught;
+        }
         $sdk->flush();
 
+        self::assertSame($error, $rethrown);
         self::assertSame('backend_exception', $transport->calls[0]['events'][0]['event_type']);
         self::assertSame('uncaught', $transport->calls[0]['events'][0]['payload']['message']);
 
@@ -167,5 +174,138 @@ final class HooksTest extends TestCase
 
         self::assertCount(1, $transport->calls);
         self::assertSame('fatal shutdown', $transport->calls[0]['events'][0]['payload']['message']);
+    }
+
+    public function testCaptureExceptionsChainsPreviousHandlerAndRestoresOnReset(): void
+    {
+        $chained = [];
+        $previous = static function (\Throwable $error) use (&$chained): void {
+            $chained[] = $error;
+        };
+        set_exception_handler($previous);
+
+        try {
+            $transport = new FakeTransport();
+            $sdk = new DebugBundleSdk($transport);
+            $this->sdk = $sdk;
+            $sdk->init([
+                'projectToken' => 'dbundle_proj_test',
+                'service' => 'checkout-api',
+                'environment' => 'production',
+            ]);
+
+            $registeredHandler = set_exception_handler(static fn () => null);
+            restore_exception_handler();
+            self::assertIsCallable($registeredHandler);
+
+            $error = new \RuntimeException('chained exception');
+            $registeredHandler($error);
+            $sdk->flush();
+
+            self::assertSame([$error], $chained);
+            self::assertCount(1, $transport->calls);
+            self::assertSame('chained exception', $transport->calls[0]['events'][0]['payload']['message']);
+
+            $sdk->reset();
+            $this->sdk = null;
+
+            $afterReset = set_exception_handler(static fn () => null);
+            restore_exception_handler();
+            self::assertSame($previous, $afterReset);
+        } finally {
+            restore_exception_handler();
+        }
+    }
+
+    public function testUncaughtExceptionWithoutPreviousHandlerStillRunsPhpDefaultFatalHandling(): void
+    {
+        $autoload = dirname(__DIR__) . '/vendor/autoload.php';
+        $script = sprintf(
+            'require %s; '
+            . '$t = new class implements \DebugBundle\Transport\TransportInterface { '
+            . '  public function send(array $r): \DebugBundle\Transport\TransportResponse { '
+            . '    echo "CAPTURED:" . ($r["events"][0]["payload"]["message"] ?? "") . "\n"; '
+            . '    return new \DebugBundle\Transport\TransportResponse(202, null, ["accepted" => 1, "rejected" => 0, "errors" => []]); '
+            . '  } '
+            . '}; '
+            . '$sdk = new \DebugBundle\DebugBundleSdk($t); '
+            . '$sdk->init(["projectToken" => "dbundle_proj_test"]); '
+            . 'throw new \RuntimeException("uncaught fatal");',
+            var_export($autoload, true)
+        );
+        [$exitCode, $stdout, $stderr] = $this->runPhpSnippet($script);
+
+        self::assertNotSame(0, $exitCode);
+        self::assertStringContainsString('CAPTURED:uncaught fatal', $stdout);
+        self::assertStringContainsString('uncaught fatal', $stdout . $stderr);
+    }
+
+    public function testShutdownCallsFastCgiFinishRequestBeforeNetworkFlush(): void
+    {
+        $autoload = dirname(__DIR__) . '/vendor/autoload.php';
+        $script = sprintf(
+            'require %s; '
+            . '$GLOBALS["order"] = []; '
+            . 'function fastcgi_finish_request(): bool { $GLOBALS["order"][] = "fastcgi_finish_request"; return true; } '
+            . '$t = new class implements \DebugBundle\Transport\TransportInterface { '
+            . '  public function send(array $r): \DebugBundle\Transport\TransportResponse { '
+            . '    $GLOBALS["order"][] = "transport_send"; '
+            . '    echo implode(",", $GLOBALS["order"]); '
+            . '    return new \DebugBundle\Transport\TransportResponse(202, null, ["accepted" => 1, "rejected" => 0, "errors" => []]); '
+            . '  } '
+            . '}; '
+            . '$sdk = new \DebugBundle\DebugBundleSdk($t); '
+            . '$sdk->init(["projectToken" => "dbundle_proj_test"]); '
+            . '$sdk->captureLog("shutdown order", "error");',
+            var_export($autoload, true)
+        );
+        [$exitCode, $stdout, $stderr] = $this->runPhpSnippet($script);
+
+        self::assertSame(0, $exitCode, $stderr);
+        self::assertSame('fastcgi_finish_request,transport_send', trim($stdout));
+    }
+
+    public function testShutdownStillFlushesIfFastCgiFinishRequestThrows(): void
+    {
+        $autoload = dirname(__DIR__) . '/vendor/autoload.php';
+        $script = sprintf(
+            'require %s; '
+            . 'function fastcgi_finish_request(): bool { throw new \RuntimeException("fpm error"); } '
+            . '$t = new class implements \DebugBundle\Transport\TransportInterface { '
+            . '  public function send(array $r): \DebugBundle\Transport\TransportResponse { '
+            . '    echo "FLUSHED:" . ($r["events"][0]["payload"]["message"] ?? ""); '
+            . '    return new \DebugBundle\Transport\TransportResponse(202, null, ["accepted" => 1, "rejected" => 0, "errors" => []]); '
+            . '  } '
+            . '}; '
+            . '$sdk = new \DebugBundle\DebugBundleSdk($t); '
+            . '$sdk->init(["projectToken" => "dbundle_proj_test"]); '
+            . '$sdk->captureLog("resilient shutdown", "error");',
+            var_export($autoload, true)
+        );
+        [$exitCode, $stdout, $stderr] = $this->runPhpSnippet($script);
+
+        self::assertSame(0, $exitCode, $stderr);
+        self::assertSame('FLUSHED:resilient shutdown', trim($stdout));
+    }
+
+    /** @return array{int, string, string} */
+    private function runPhpSnippet(string $code): array
+    {
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $process = proc_open([PHP_BINARY, '-d', 'display_errors=1'], $descriptors, $pipes);
+        self::assertIsResource($process);
+        fwrite($pipes[0], "<?php\n" . $code);
+        fclose($pipes[0]);
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($process);
+
+        return [$exitCode, $stdout, $stderr];
     }
 }
