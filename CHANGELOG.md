@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.4.4] - 2026-12-30
+
+- Fix PHPStan type narrowing in Laravel `DebugBundleMiddleware::laravelClientErrorStatus()` (`get_object_vars` for optional `ValidationException::$status` and removing redundant `method_exists`/`instanceof` checks on `HttpResponseException`).
+
 ## [2.4.3] - 2026-12-30
 
 - Align Laravel `DebugBundleMiddleware` with Symfony by skipping `captureException` for 4xx `HttpExceptionInterface` and standard Laravel/Symfony 4xx client exceptions (`ValidationException`, `AuthenticationException`, `AuthorizationException`, `ModelNotFoundException`, `RecordsNotFoundException`, `TokenMismatchException`, 4xx `HttpResponseException`, and `RequestExceptionInterface`) while recording `request_event`.

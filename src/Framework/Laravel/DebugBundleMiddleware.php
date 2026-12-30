@@ -135,16 +135,14 @@ final class DebugBundleMiddleware
 
     private function laravelClientErrorStatus(\Throwable $error): ?int
     {
-        if (is_a($error, 'Illuminate\Http\Exceptions\HttpResponseException') && method_exists($error, 'getResponse')) {
-            $httpResponse = $error->getResponse();
-            if ($httpResponse instanceof Response) {
-                $status = $httpResponse->getStatusCode();
-                return ($status >= 400 && $status < 500) ? $status : null;
-            }
+        if (is_a($error, 'Illuminate\Http\Exceptions\HttpResponseException')) {
+            $status = $error->getResponse()->getStatusCode();
+            return ($status >= 400 && $status < 500) ? $status : null;
         }
 
         if (is_a($error, 'Illuminate\Validation\ValidationException')) {
-            $status = property_exists($error, 'status') && is_int($error->status) ? $error->status : 422;
+            $vars = get_object_vars($error);
+            $status = isset($vars['status']) && is_int($vars['status']) ? $vars['status'] : 422;
             return ($status >= 400 && $status < 500) ? $status : 422;
         }
 
