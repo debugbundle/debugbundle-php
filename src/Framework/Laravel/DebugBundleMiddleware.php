@@ -34,18 +34,37 @@ final class DebugBundleMiddleware
         try {
             $response = $next($request);
         } catch (\Throwable $error) {
-            $postRoutingRequest = $this->normalizeRequest($request);
-            if ($error instanceof HttpExceptionInterface && $error->getStatusCode() === 429) {
-                $this->captureRateLimitRequest(
-                    $request,
-                    $postRoutingRequest,
-                    $error->getHeaders(),
-                    (int) round(($this->now() - $startedAt) * 1000)
-                );
-            } else {
-                $this->sdk->captureException($error, [
-                    'request' => $postRoutingRequest,
-                ]);
+            try {
+                $postRoutingRequest = $this->normalizeRequest($request);
+                $durationMs = (int) round(($this->now() - $startedAt) * 1000);
+                if ($error instanceof HttpExceptionInterface) {
+                    $statusCode = $error->getStatusCode();
+                    if ($statusCode === 429) {
+                        $this->captureRateLimitRequest($request, $postRoutingRequest, $error->getHeaders(), $durationMs);
+                    } elseif ($statusCode >= 400 && $statusCode < 500) {
+                        $responseHeaders = HttpRateLimitContext::extractAllowedResponseHeaders($error->getHeaders());
+                        $this->sdk->captureRequest($postRoutingRequest, [
+                            'status_code' => $statusCode,
+                            'duration_ms' => $durationMs,
+                            ...($responseHeaders !== [] ? ['response_headers' => $responseHeaders] : []),
+                        ]);
+                    } else {
+                        $this->sdk->captureException($error, [
+                            'request' => $postRoutingRequest,
+                        ]);
+                    }
+                } elseif (($clientStatus = $this->laravelClientErrorStatus($error)) !== null) {
+                    $this->sdk->captureRequest($postRoutingRequest, [
+                        'status_code' => $clientStatus,
+                        'duration_ms' => $durationMs,
+                    ]);
+                } else {
+                    $this->sdk->captureException($error, [
+                        'request' => $postRoutingRequest,
+                    ]);
+                }
+            } catch (\Throwable) {
+                // SDK telemetry failure must never mask the application exception.
             }
             throw $error;
         } finally {
@@ -112,6 +131,37 @@ final class DebugBundleMiddleware
             'headers' => $request->headers->all(),
             ...($routeTemplate !== null ? ['route_template' => $routeTemplate] : []),
         ];
+    }
+
+    private function laravelClientErrorStatus(\Throwable $error): ?int
+    {
+        if (is_a($error, 'Illuminate\Http\Exceptions\HttpResponseException') && method_exists($error, 'getResponse')) {
+            $httpResponse = $error->getResponse();
+            if ($httpResponse instanceof Response) {
+                $status = $httpResponse->getStatusCode();
+                return ($status >= 400 && $status < 500) ? $status : null;
+            }
+        }
+
+        if (is_a($error, 'Illuminate\Validation\ValidationException')) {
+            $status = property_exists($error, 'status') && is_int($error->status) ? $error->status : 422;
+            return ($status >= 400 && $status < 500) ? $status : 422;
+        }
+
+        foreach ([
+            'Illuminate\Auth\AuthenticationException' => 401,
+            'Illuminate\Auth\Access\AuthorizationException' => 403,
+            'Illuminate\Database\Eloquent\ModelNotFoundException' => 404,
+            'Illuminate\Database\RecordsNotFoundException' => 404,
+            'Illuminate\Session\TokenMismatchException' => 419,
+            'Symfony\Component\HttpFoundation\Exception\RequestExceptionInterface' => 400,
+        ] as $className => $statusCode) {
+            if (is_a($error, $className)) {
+                return $statusCode;
+            }
+        }
+
+        return null;
     }
 
     private function now(): float

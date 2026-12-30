@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2.4.3] - 2026-12-30
+
+- Align Laravel `DebugBundleMiddleware` with Symfony by skipping `captureException` for 4xx `HttpExceptionInterface` and standard Laravel/Symfony 4xx client exceptions (`ValidationException`, `AuthenticationException`, `AuthorizationException`, `ModelNotFoundException`, `RecordsNotFoundException`, `TokenMismatchException`, 4xx `HttpResponseException`, and `RequestExceptionInterface`) while recording `request_event`.
+- Wrap Laravel middleware catch-block telemetry in an inner `try/catch` so SDK errors can never mask the original application exception.
+
 ## [2.4.2] - 2026-12-25
 
 - Under PHP-FPM, skip calling `fastcgi_finish_request()` during shutdown when no headers or output have been produced yet so later shutdown handlers can still emit the HTTP response.

@@ -117,6 +117,65 @@ final class FrameworkIntegrationTest extends TestCase
         self::assertSame('corr-laravel', $transport->calls[0]['events'][1]['correlation']['request_id']);
     }
 
+    public function testLaravelMiddlewareSkips4xxHttpExceptionsAsBackendExceptions(): void
+    {
+        $clock = new ManualClock();
+        $transport = new FakeTransport();
+        $sdk = new DebugBundleSdk($transport, [$clock, 'time']);
+        $this->sdk = $sdk;
+        $sdk->init([
+            'projectToken' => 'dbundle_proj_test',
+            'service' => 'checkout-api',
+            'environment' => 'production',
+            'configFetcher' => new FakeConfigFetcher([
+                new FakeConfigResponse(200, [
+                    'probes_enabled' => false,
+                    'remote_probes_enabled' => false,
+                    'active_probes' => [],
+                    'poll_interval_ms' => 60000,
+                    'capture_policy' => [
+                        'preset' => 'balanced',
+                        'capture_logs' => 'warning',
+                        'capture_request_events' => 'all',
+                        'capture_breadcrumbs' => 'local_only',
+                        'capture_probe_events' => 'buffer_only',
+                    ],
+                ]),
+            ]),
+        ]);
+        $sdk->refreshRemoteConfig(true);
+
+        $middleware = new DebugBundleMiddleware($sdk, [$clock, 'time']);
+
+        foreach ([
+            [new BadRequestHttpException('invalid json'), 400],
+            [new NotFoundHttpException('missing'), 404],
+            [new AccessDeniedHttpException('forbidden'), 403],
+        ] as [$exception, $status]) {
+            $request = LaravelRequest::create('/orders/' . $status, 'POST');
+            try {
+                $middleware->handle($request, static function () use ($exception): LaravelResponse {
+                    throw $exception;
+                });
+                self::fail('Expected HTTP exception to be rethrown.');
+            } catch (\Throwable $caught) {
+                self::assertSame($exception, $caught);
+            }
+        }
+
+        $sdk->flush();
+        $events = $transport->calls[0]['events'];
+        self::assertSame(
+            ['request_event', 'request_event', 'request_event'],
+            array_map(static fn (array $event): string => $event['event_type'], $events)
+        );
+        self::assertSame([400, 404, 403], [
+            $events[0]['payload']['response_status'],
+            $events[1]['payload']['response_status'],
+            $events[2]['payload']['response_status'],
+        ]);
+    }
+
     public function testSymfonySubscriberCapturesRequestAndExceptionEvents(): void
     {
         $clock = new ManualClock();
